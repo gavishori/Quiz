@@ -204,12 +204,80 @@ function route() {
 // ---------- quiz (partner) ----------
 const nameOf = (p) => cfg?.partners?.[p]?.name || (p === "p1" ? "בן/בת זוג 1" : "בן/בת זוג 2");
 const other = () => (mySlot === "p1" ? "p2" : "p1");
-const questions = () => (cfg?.questions || []).filter((q) => q.text?.trim());
+
+// A question: { id, text, section?, help?, basis?, kind?: ""|"grid"|"multi", rows?:[{id,label}],
+//   options?:[string], fields?:[{id,label}], main?: bool (free-text box, default true) }.
+// Answers stay a flat map of strings: "<qid>" main box, "<qid>:<rowId|fieldId>", "<qid>:multi" ("a | b").
+function normQ(q) {
+  return {
+    id: q.id, text: q.text || "", section: q.section || "", help: q.help || "", basis: q.basis || "",
+    kind: q.kind || "", rows: q.rows || [], options: q.options || [], fields: q.fields || [], main: q.main !== false,
+  };
+}
+const questions = () => (cfg?.questions || []).filter((q) => q.text?.trim()).map(normQ);
+const MULTI_SEP = " | ";
+const hasAnswer = (ans, q) => Object.entries(ans || {}).some(([k, v]) => (k === q.id || k.startsWith(q.id + ":")) && String(v).trim());
+const para = (s) => esc(s).replace(/\n/g, "<br>");
+
+function questionHead(q) {
+  return `<div class="qt">${esc(q.text)}</div>
+    ${q.help ? `<div class="help">${para(q.help)}</div>` : ""}
+    ${q.basis ? `<details class="basis"><summary>על מה זה מבוסס</summary><div>${para(q.basis)}</div></details>` : ""}`;
+}
+const sectionLi = (q) => (q.section ? `<li class="sec">${esc(q.section)}</li>` : "");
+
+function questionInputs(q) {
+  const a = myAnswers;
+  let h = "";
+  if (q.kind === "grid" && q.rows.length) {
+    h += `<div class="grid">${q.rows.map((r) => {
+      const k = q.id + ":" + r.id;
+      return `<div class="grow-row"><div class="rl">${esc(r.label)}</div><div class="opts">${q.options.map((o) =>
+        `<label class="chip"><input type="radio" name="${esc(k)}" data-k="${esc(k)}" value="${esc(o)}" ${a[k] === o ? "checked" : ""}><span>${esc(o)}</span></label>`).join("")}</div></div>`;
+    }).join("")}</div>`;
+  }
+  if (q.kind === "multi" && q.options.length) {
+    const k = q.id + ":multi", sel = (a[k] || "").split(MULTI_SEP);
+    h += `<div class="opts multi">${q.options.map((o) =>
+      `<label class="chip"><input type="checkbox" data-k="${esc(k)}" value="${esc(o)}" ${sel.includes(o) ? "checked" : ""}><span>${esc(o)}</span></label>`).join("")}</div>`;
+  }
+  for (const f of q.fields) {
+    const k = q.id + ":" + f.id;
+    h += `<label class="fl">${esc(f.label)}<textarea data-k="${esc(k)}" rows="2" maxlength="${MAX_ANSWER}">${esc(a[k] || "")}</textarea></label>`;
+  }
+  if (q.main) h += `<textarea data-k="${esc(q.id)}" rows="3" maxlength="${MAX_ANSWER}" placeholder="התשובה שלך…">${esc(a[q.id] || "")}</textarea>`;
+  return h;
+}
+
+// read-only view of one or both partners' answers to a question
+function questionAnswers(q, slots, ansOf) {
+  const who = (p) => (slots.length > 1 ? `<span class="who">${esc(nameOf(p))}</span>` : "");
+  const boxes = (k) => slots.map((p) => `<div class="ans ${slots.length > 1 ? p : "mine"}">${who(p)}${fmt(ansOf(p)[k])}</div>`).join("");
+  let h = "";
+  if (q.kind === "grid" && q.rows.length) {
+    h += `<table class="cmp"><thead><tr><th></th>${slots.map((p) => `<th>${slots.length > 1 ? esc(nameOf(p)) : "התשובה שלי"}</th>`).join("")}</tr></thead><tbody>
+      ${q.rows.map((r) => {
+        const k = q.id + ":" + r.id, vals = slots.map((p) => ansOf(p)[k] || "");
+        const same = slots.length > 1 && vals[0] && vals[0] === vals[1];
+        return `<tr class="${same ? "same" : ""}"><td>${esc(r.label)}</td>${vals.map((v) => `<td>${v ? esc(v) : '<span class="none">—</span>'}</td>`).join("")}</tr>`;
+      }).join("")}</tbody></table>`;
+  }
+  if (q.kind === "multi" && q.options.length) h += boxes(q.id + ":multi");
+  for (const f of q.fields) h += `<div class="sub">${esc(f.label)}</div>${boxes(q.id + ":" + f.id)}`;
+  if (q.main) h += (q.fields.length ? `<div class="sub">תשובה חופשית</div>` : "") + boxes(q.id);
+  return h;
+}
+
+function introHtml() {
+  const t = cfg?.title?.trim(), i = cfg?.intro?.trim();
+  return (t ? `<h2 class="qtitle">${esc(t)}</h2>` : "") + (i ? `<div class="intro">${para(i)}</div>` : "");
+}
+const outroHtml = () => (cfg?.outro?.trim() ? `<div class="card outro">${para(cfg.outro.trim())}</div>` : "");
 
 function renderQuiz() {
   const qs = questions();
   const mode = bothDone() ? (results.p1 && results.p2 ? "results" : "loading") : status[mySlot] ? "waiting" : "answer";
-  const key = mode + "|" + JSON.stringify(qs) + "|" + nameOf("p1") + nameOf("p2");
+  const key = mode + "|" + JSON.stringify(cfg?.questions) + cfg?.title + cfg?.intro + cfg?.outro + nameOf("p1") + nameOf("p2");
   if (key === quizKey) return; // don't rebuild while typing
   quizKey = key;
 
@@ -217,28 +285,49 @@ function renderQuiz() {
   list.className = "qlist " + mode;
 
   if (mode === "answer") {
-    head.innerHTML = `<p>שלום ${esc(nameOf(mySlot))} 👋 ענה/י על ${qs.length} השאלות. כל תשובה נשמרת לבד תוך כדי כתיבה,
+    head.innerHTML = `${introHtml()}<p class="hello">שלום ${esc(nameOf(mySlot))} 👋 ${qs.length} שאלות. כל תשובה נשמרת לבד תוך כדי כתיבה,
       ואפשר לחזור ולערוך עד שלוחצים <b>סיימתי</b>. התשובות של ${esc(nameOf(other()))} יופיעו רק כששניכם תסיימו.</p>
       <p id="saveState" class="muted"></p>`;
-    list.innerHTML = qs.map((q) => `<li class="q"><div class="qt">${esc(q.text)}</div>
-      <textarea data-q="${esc(q.id)}" rows="3" maxlength="${MAX_ANSWER}" placeholder="התשובה שלך…">${esc(myAnswers[q.id] || "")}</textarea></li>`).join("");
-    list.querySelectorAll("textarea").forEach((ta) => { autoGrow(ta); ta.oninput = () => { autoGrow(ta); myAnswers[ta.dataset.q] = ta.value; queueSave(); }; });
-    foot.innerHTML = `<button id="btnDone" class="primary big">סיימתי ✓</button>`;
+    list.innerHTML = qs.map((q) => `${sectionLi(q)}<li class="q">${questionHead(q)}${questionInputs(q)}</li>`).join("");
+    list.querySelectorAll("textarea").forEach((ta) => {
+      autoGrow(ta);
+      ta.oninput = () => { autoGrow(ta); setAns(ta.dataset.k, ta.value); };
+    });
+    list.querySelectorAll('input[type="radio"]').forEach((r) => {
+      // a second click on the chosen option clears it
+      r.onclick = () => {
+        if (myAnswers[r.dataset.k] === r.value && r.dataset.was === "1") { r.checked = false; setAns(r.dataset.k, ""); r.dataset.was = ""; }
+        else { list.querySelectorAll(`input[name="${CSS.escape(r.name)}"]`).forEach((x) => (x.dataset.was = "")); r.dataset.was = "1"; setAns(r.dataset.k, r.value); }
+      };
+      if (r.checked) r.dataset.was = "1";
+    });
+    list.querySelectorAll('input[type="checkbox"]').forEach((c) => {
+      c.onchange = () => {
+        const all = [...list.querySelectorAll(`input[type="checkbox"][data-k="${CSS.escape(c.dataset.k)}"]`)];
+        setAns(c.dataset.k, all.filter((x) => x.checked).map((x) => x.value).join(MULTI_SEP));
+      };
+    });
+    foot.innerHTML = `${outroHtml()}<button id="btnDone" class="primary big">סיימתי ✓</button>`;
     $("btnDone").onclick = finish;
   } else if (mode === "waiting") {
-    head.innerHTML = `<p>✓ סיימת. מחכים ל${esc(nameOf(other()))}… ברגע ששניכם תסיימו יופיעו כאן התשובות של שניכם.</p>
+    head.innerHTML = `${introHtml()}<p class="hello">✓ סיימת. מחכים ל${esc(nameOf(other()))}… ברגע ששניכם תסיימו יופיעו כאן התשובות של שניכם.</p>
       <p class="muted">אלה התשובות שלך (נעולות לעריכה):</p>`;
-    list.innerHTML = qs.map((q) => `<li class="q"><div class="qt">${esc(q.text)}</div>
-      <div class="ans mine">${fmt(myAnswers[q.id])}</div></li>`).join("");
-    foot.innerHTML = "";
+    list.innerHTML = qs.map((q) => `${sectionLi(q)}<li class="q">${questionHead(q)}${questionAnswers(q, [mySlot], () => myAnswers)}</li>`).join("");
+    foot.innerHTML = outroHtml();
   } else if (mode === "loading") {
     head.innerHTML = `<p>שניכם סיימתם! טוען תשובות…</p>`; list.innerHTML = ""; foot.innerHTML = "";
   } else {
-    head.innerHTML = `<p>🎉 שניכם סיימתם. הנה התשובות:</p>`;
-    list.innerHTML = qs.map((q) => `<li class="q"><div class="qt">${esc(q.text)}</div>
-      ${SLOTS.map((p) => `<div class="ans ${p}"><span class="who">${esc(nameOf(p))}</span>${fmt(results[p][q.id])}</div>`).join("")}</li>`).join("");
-    foot.innerHTML = "";
+    head.innerHTML = `${cfg?.title?.trim() ? `<h2 class="qtitle">${esc(cfg.title)}</h2>` : ""}
+      <p class="hello">🎉 שניכם סיימתם. הנה התשובות. בטבלאות, שורה מסומנת היא מקום שבו בחרתם אותו דבר.</p>
+      ${cfg?.intro?.trim() ? `<details class="basis"><summary>הקדמה</summary><div>${para(cfg.intro)}</div></details>` : ""}`;
+    list.innerHTML = qs.map((q) => `${sectionLi(q)}<li class="q">${questionHead(q)}${questionAnswers(q, SLOTS, (p) => results[p])}</li>`).join("");
+    foot.innerHTML = outroHtml();
   }
+}
+
+function setAns(k, v) {
+  if (v && String(v).trim()) myAnswers[k] = v; else delete myAnswers[k];
+  queueSave();
 }
 
 const fmt = (s) => (s && s.trim() ? `<div class="txt">${esc(s)}</div>` : `<div class="txt none">(לא נענתה)</div>`);
@@ -261,7 +350,7 @@ window.addEventListener("beforeunload", () => { if (saveTimer) saveNow(); });
 
 async function finish() {
   const qs = questions();
-  const empty = qs.filter((q) => !(myAnswers[q.id] || "").trim()).length;
+  const empty = qs.filter((q) => !hasAnswer(myAnswers, q)).length;
   const msg = (empty ? `יש ${empty} שאלות בלי תשובה.\n` : "") + "בטוח/ה? אחרי \"סיימתי\" אי אפשר לערוך יותר.";
   if (!confirm(msg)) return;
   const btn = $("btnDone"); btn.disabled = true;
@@ -277,10 +366,11 @@ async function finish() {
 let draft = null, dirty = false;
 
 function loadDraft() {
-  const base = cfg || { partners: { p1: { name: "", email: ADMIN }, p2: { name: "", email: "" } }, questions: [] };
+  const base = cfg || { title: "", intro: "", outro: "", partners: { p1: { name: "", email: ADMIN }, p2: { name: "", email: "" } }, questions: [] };
   draft = JSON.parse(JSON.stringify(base));
   for (const p of SLOTS) draft.partners[p] ||= { name: "", email: "" };
   draft.questions ||= [];
+  for (const k of ["title", "intro", "outro"]) draft[k] ||= "";
   dirty = !cfg; // a brand-new quiz starts unsaved
   if (!cfg) view = "admin"; // stay in admin after the first save
 }
@@ -299,6 +389,10 @@ function renderAdmin() {
     if (document.activeElement !== n) n.value = draft.partners[p].name || "";
     if (document.activeElement !== e) e.value = draft.partners[p].email || "";
   }
+  for (const k of ["title", "intro", "outro"]) {
+    const el = $("cfg_" + k);
+    if (document.activeElement !== el) { el.value = draft[k]; if (el.tagName === "TEXTAREA") autoGrow(el); }
+  }
   if (!$("adminList").contains(document.activeElement)) renderAdminList();
   renderInvite();
   const anyDone = status.p1 || status.p2;
@@ -310,25 +404,68 @@ function renderAdmin() {
   setDirty(dirty);
 }
 
+const openDetails = new Set(); // question ids whose "more" panel is open in the editor
+const lines = (s) => s.split("\n").map((x) => x.trim()).filter(Boolean);
+// keep the ids of rows/fields whose label didn't change, so existing answers stay attached
+function relabel(oldItems, text) {
+  const pool = [...(oldItems || [])];
+  return lines(text).map((label) => {
+    const i = pool.findIndex((x) => x.label === label);
+    return i >= 0 ? pool.splice(i, 1)[0] : { id: newId(), label };
+  });
+}
+
 function renderAdminList() {
   const list = $("adminList");
   const qs = draft.questions;
   $("qCount").textContent = `(${qs.length})`;
-  list.innerHTML = qs.map((q, i) => `<li data-i="${i}">
-      <textarea rows="2" maxlength="500" placeholder="טקסט השאלה">${esc(q.text)}</textarea>
+  list.innerHTML = qs.map((raw, i) => {
+    const q = normQ(raw);
+    return `<li data-i="${i}" data-kind="${esc(q.kind)}">
+      <textarea data-f="text" rows="2" maxlength="500" placeholder="טקסט השאלה">${esc(q.text)}</textarea>
+      <details ${openDetails.has(q.id) ? "open" : ""}><summary>הסבר, בחירות ושדות${q.help || q.kind || q.fields.length || !q.main ? " ●" : ""}</summary>
+        <label>כותרת מקטע לפני השאלה (לא חובה)<input data-f="section" maxlength="120" value="${esc(q.section)}"></label>
+        <label>מה הכוונה (הסבר שמופיע מתחת לשאלה)<textarea data-f="help" rows="2" maxlength="3000">${esc(q.help)}</textarea></label>
+        <label>על מה מבוסס (נפתח בלחיצה)<textarea data-f="basis" rows="2" maxlength="3000">${esc(q.basis)}</textarea></label>
+        <label>סוג בחירה
+          <select data-f="kind">
+            <option value="" ${q.kind === "" ? "selected" : ""}>בלי בחירה</option>
+            <option value="grid" ${q.kind === "grid" ? "selected" : ""}>טבלה: בחירה אחת בכל שורה</option>
+            <option value="multi" ${q.kind === "multi" ? "selected" : ""}>סימון של כמה אפשרויות</option>
+          </select></label>
+        <label class="k-grid">שורות הטבלה (שורה לכל פריט)<textarea data-f="rows" rows="3">${esc(q.rows.map((r) => r.label).join("\n"))}</textarea></label>
+        <label class="k-opt">אפשרויות (שורה לכל אפשרות)<textarea data-f="options" rows="3">${esc(q.options.join("\n"))}</textarea></label>
+        <label>שדות להשלמה (שורה לכל שדה)<textarea data-f="fields" rows="2">${esc(q.fields.map((f) => f.label).join("\n"))}</textarea></label>
+        <label class="inline"><input type="checkbox" data-f="main" ${q.main ? "checked" : ""}> תיבת תשובה חופשית</label>
+      </details>
       <div class="row">
         <button class="ghost sm up" ${i === 0 ? "disabled" : ""} title="למעלה">▲</button>
         <button class="ghost sm down" ${i === qs.length - 1 ? "disabled" : ""} title="למטה">▼</button>
         <button class="ghost sm del" title="מחיקה">🗑</button>
-      </div></li>`).join("") || `<p class="muted">אין עדיין שאלות.</p>`;
+      </div></li>`;
+  }).join("") || `<p class="muted">אין עדיין שאלות.</p>`;
   list.querySelectorAll("li").forEach((li) => {
-    const i = +li.dataset.i, ta = li.querySelector("textarea");
-    autoGrow(ta);
-    ta.oninput = () => { autoGrow(ta); draft.questions[i].text = ta.value; setDirty(); };
+    const i = +li.dataset.i, q = draft.questions[i];
+    li.querySelectorAll("textarea").forEach(autoGrow);
+    li.querySelector("details").ontoggle = (e) => {
+      if (e.target.open) { openDetails.add(q.id); e.target.querySelectorAll("textarea").forEach(autoGrow); } else openDetails.delete(q.id);
+    };
+    li.querySelectorAll("[data-f]").forEach((el) => {
+      const f = el.dataset.f;
+      el.oninput = el.onchange = () => {
+        if (el.tagName === "TEXTAREA") autoGrow(el);
+        if (f === "rows" || f === "fields") q[f] = relabel(q[f], el.value);
+        else if (f === "options") q.options = lines(el.value);
+        else if (f === "main") q.main = el.checked;
+        else if (f === "kind") { q.kind = el.value; li.dataset.kind = el.value; }
+        else q[f] = el.value;
+        setDirty();
+      };
+    });
     li.querySelector(".up").onclick = () => move(i, -1);
     li.querySelector(".down").onclick = () => move(i, 1);
     li.querySelector(".del").onclick = () => {
-      const t = draft.questions[i].text.trim();
+      const t = q.text.trim();
       if (t && !confirm(`למחוק את השאלה?\n"${t.slice(0, 80)}"`)) return;
       draft.questions.splice(i, 1); setDirty(); renderAdminList();
     };
@@ -340,10 +477,13 @@ function move(i, d) {
 }
 
 $("btnAdd").onclick = () => {
-  draft.questions.push({ id: newId(), text: "" });
+  draft.questions.push(normQ({ id: newId(), text: "" }));
   setDirty(); renderAdminList();
   const tas = $("adminList").querySelectorAll("textarea"); tas[tas.length - 1]?.focus();
 };
+for (const k of ["title", "intro", "outro"]) {
+  $("cfg_" + k).oninput = (e) => { draft[k] = e.target.value; if (e.target.tagName === "TEXTAREA") autoGrow(e.target); setDirty(); };
+}
 for (const p of SLOTS) {
   $(p + "name").oninput = (e) => { draft.partners[p].name = e.target.value; setDirty(); };
   $(p + "email").oninput = (e) => { draft.partners[p].email = e.target.value; setDirty(); };
@@ -388,7 +528,11 @@ $("btnSave").onclick = async () => {
   const out = {
     ...(cfg?.invite ? { invite: cfg.invite } : {}),
     partners: {},
-    questions: draft.questions.map((q) => ({ id: q.id, text: q.text.trim() })).filter((q) => q.text),
+    title: draft.title.trim(), intro: draft.intro.trim(), outro: draft.outro.trim(),
+    questions: draft.questions.map(normQ).map((q) => ({
+      ...q, text: q.text.trim(), section: q.section.trim(), help: q.help.trim(), basis: q.basis.trim(),
+      rows: q.kind === "grid" ? q.rows : [], options: q.kind ? q.options : [],
+    })).filter((q) => q.text),
   };
   for (const p of SLOTS) {
     out.partners[p] = { name: draft.partners[p].name.trim(), email: draft.partners[p].email.trim().toLowerCase() };

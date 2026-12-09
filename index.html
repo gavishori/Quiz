@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#7c2d5a">
   <title>שאלון זוגי</title>
-  <link rel="stylesheet" href="style.css?v=2">
+  <link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
   <header>
@@ -46,6 +46,13 @@
     <!-- admin -->
     <section id="vAdmin" hidden>
       <div class="card">
+        <h2>פתיחה</h2>
+        <label>כותרת השאלון<input id="cfg_title" maxlength="150"></label>
+        <label>הקדמה (מופיעה בראש השאלון)<textarea id="cfg_intro" rows="4" maxlength="6000"></textarea></label>
+        <label>הערת סיום (מופיעה בסוף, לא חובה)<textarea id="cfg_outro" rows="2" maxlength="3000"></textarea></label>
+      </div>
+
+      <div class="card">
         <h2>בני הזוג</h2>
         <p class="hint">הראשון מופיע תמיד למעלה במסך התוצאות.</p>
         <div class="partner">
@@ -83,6 +90,6 @@
   </main>
 
   <div id="toast" class="toast" hidden></div>
-  <script type="module" src="app.js?v=2"></script>
+  <script type="module" src="app.js?v=3"></script>
 </body>
 </html>
