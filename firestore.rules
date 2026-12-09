@@ -24,7 +24,24 @@ service cloud.firestore {
 
     match /config/main {
       allow read: if isAdmin() || isPartner();
-      allow write: if isAdmin();
+      allow write: if isAdmin() || joinsByInvite();
+
+      // Invite link: whoever knows config.invite (sent by the admin as a link) can put their own
+      // email into the empty partner-2 slot, once. They can't read config until they've joined.
+      function joinsByInvite() {
+        let old = resource.data;
+        let nu = request.resource.data;
+        return signedIn()
+          && old.invite is string && old.invite.size() >= 20
+          && nu.claim == old.invite
+          && old.partners.p2.email == ''
+          && old.partners.p1.email != me()
+          && nu.diff(old).affectedKeys().hasOnly(['partners', 'claim'])
+          && nu.partners.p1 == old.partners.p1
+          && nu.partners.p2.keys().hasOnly(['name', 'email'])
+          && nu.partners.p2.email == me()
+          && (nu.partners.p2.name == old.partners.p2.name || old.partners.p2.name == '');
+      }
     }
 
     match /status/{p} {

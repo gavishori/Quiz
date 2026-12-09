@@ -88,3 +88,12 @@ label input { margin-top: 3px; }
   position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); z-index: 20; max-width: calc(100% - 32px);
   background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 10px; font-size: 15px;
 }
+
+/* invite link */
+.invite { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.invite input { margin: 6px 0; font-size: 14px; }
+.invite .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+a.btn {
+  font: inherit; border-radius: 10px; border: 1px solid #25a85a; color: #1d8a49; padding: 8px 14px; text-decoration: none;
+}
+.inv { color: var(--accent); }

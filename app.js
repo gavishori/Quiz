@@ -1,7 +1,7 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signInWithRedirect, signOut }
   from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getFirestore, doc, onSnapshot, setDoc, writeBatch, serverTimestamp }
+import { getFirestore, doc, onSnapshot, setDoc, updateDoc, writeBatch, serverTimestamp }
   from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const app = initializeApp({
@@ -22,6 +22,21 @@ const MAX_ANSWER = 3000;
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const newId = () => Math.random().toString(36).slice(2, 10);
+const newToken = () => [...crypto.getRandomValues(new Uint8Array(18))].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+// ---------- invite link (#invite=TOKEN) ----------
+// Kept in sessionStorage so it survives the Google sign-in redirect.
+const INVITE_KEY = "quizInvite";
+{
+  const m = location.hash.match(/invite=([0-9a-f]{20,})/);
+  if (m) {
+    try { sessionStorage.setItem(INVITE_KEY, m[1]); } catch {}
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+}
+const pendingInvite = () => { try { return sessionStorage.getItem(INVITE_KEY); } catch { return null; } };
+const clearInvite = () => { try { sessionStorage.removeItem(INVITE_KEY); } catch {} };
+const inviteUrl = (t) => location.origin + location.pathname + "#invite=" + t;
 
 // ---------- state ----------
 let me = null;            // lower-case email
@@ -65,7 +80,11 @@ onAuthStateChanged(auth, (user) => {
   me = user?.email?.toLowerCase() || null;
   isAdmin = me === ADMIN;
   $("btnOut").hidden = !user;
-  if (!user) { show("vSignIn"); $("tabs").hidden = true; return; }
+  if (!user) {
+    show("vSignIn"); $("tabs").hidden = true;
+    if (pendingInvite()) $("signErr").innerHTML = '<span class="inv">הוזמנת לשאלון 💞 התחבר/י עם Google כדי להצטרף.</span>';
+    return;
+  }
   show("vLoading");
   listenConfig();
 });
@@ -80,8 +99,16 @@ function stopResults() { resultUnsubs.forEach((u) => u()); resultUnsubs = []; re
 
 function listenConfig() {
   unsubs.push(onSnapshot(doc(db, "config", "main"), (snap) => {
+    const prev = cfg;
     cfg = snap.exists() ? snap.data() : null;
+    // partner 2 joined by invite while the admin has unsaved edits: take the join into the draft
+    const p2 = cfg?.partners?.p2;
+    if (draft && dirty && p2?.email && draft.partners.p2.email === (prev?.partners?.p2?.email || "")) {
+      draft.partners.p2.email = p2.email;
+      if (!draft.partners.p2.name) draft.partners.p2.name = p2.name || "";
+    }
     cfgLoaded = true;
+    if (pendingInvite()) clearInvite(); // already allowed in (admin or partner); nothing to claim
     const slot = cfg ? SLOTS.find((p) => cfg.partners?.[p]?.email === me) || null : null;
     if (slot !== mySlot) {
       mySlot = slot;
@@ -96,9 +123,28 @@ function listenConfig() {
     route();
   }, (err) => {
     // a signed-in account that is neither admin nor a partner can't read config
-    if (err.code === "permission-denied") { $("deniedEmail").textContent = me; show("vDenied"); }
+    if (err.code === "permission-denied" && pendingInvite()) joinByInvite(pendingInvite());
+    else if (err.code === "permission-denied") { $("deniedEmail").textContent = me; show("vDenied"); }
     else { console.error(err); toast("שגיאה בטעינה: " + err.code); }
   }));
+}
+
+async function joinByInvite(token) {
+  const ref = doc(db, "config", "main");
+  const first = (auth.currentUser?.displayName || "").trim().split(/\s+/)[0] || "";
+  try {
+    // The name is only accepted when the admin left partner 2's name empty, so try with it, then without.
+    try { await updateDoc(ref, { "partners.p2.email": me, "partners.p2.name": first, claim: token }); }
+    catch (e) { if (e.code !== "permission-denied" || !first) throw e; await updateDoc(ref, { "partners.p2.email": me, claim: token }); }
+    clearInvite();
+    toast("הצטרפת לשאלון 💞");
+    stopAll(); show("vLoading"); listenConfig();
+  } catch (e) {
+    console.error(e); clearInvite();
+    $("deniedEmail").textContent = me; show("vDenied");
+    $("vDenied").querySelector("p").insertAdjacentHTML("afterend",
+      '<p class="muted">קישור ההזמנה כבר נוצל או הוחלף. בקש/י קישור חדש.</p>');
+  }
 }
 
 function listenStatus() {
@@ -254,6 +300,7 @@ function renderAdmin() {
     if (document.activeElement !== e) e.value = draft.partners[p].email || "";
   }
   if (!$("adminList").contains(document.activeElement)) renderAdminList();
+  renderInvite();
   const anyDone = status.p1 || status.p2;
   $("adminWarn").hidden = !anyDone;
   $("adminWarn").textContent = bothDone()
@@ -301,10 +348,45 @@ for (const p of SLOTS) {
   $(p + "name").oninput = (e) => { draft.partners[p].name = e.target.value; setDirty(); };
   $(p + "email").oninput = (e) => { draft.partners[p].email = e.target.value; setDirty(); };
 }
+function renderInvite() {
+  const box = $("inviteBox"), p2 = cfg?.partners?.p2?.email;
+  if (!cfg) { box.innerHTML = `<p class="muted">שמרו קודם את השאלון, ואז אפשר ליצור קישור הזמנה.</p>`; return; }
+  if (p2) {
+    box.innerHTML = `<p class="muted">✓ בן/בת זוג 2 מחובר/ת: <bdi dir="ltr">${esc(p2)}</bdi>. כדי להזמין מישהו אחר, מחקו את המייל, שמרו וצרו קישור חדש.</p>`;
+    return;
+  }
+  if (!cfg.invite) {
+    box.innerHTML = `<p class="muted">לא צריך לדעת את המייל: צרו קישור ושלחו אותו. מי שייכנס דרכו עם Google יצורף כבן/בת זוג 2.</p>
+      <button id="btnInvite" class="primary">יצירת קישור הזמנה</button>`;
+  } else {
+    const url = inviteUrl(cfg.invite);
+    const wa = "https://wa.me/?text=" + encodeURIComponent("בוא/י לענות על השאלון הזוגי שלנו 💞\n" + url);
+    box.innerHTML = `<p class="muted">שלחו את הקישור. מי שייכנס דרכו עם Google יצורף כבן/בת זוג 2 (פעם אחת בלבד).</p>
+      <input id="inviteUrl" dir="ltr" readonly value="${esc(url)}">
+      <div class="row">
+        <button id="btnCopy" class="primary">העתקה</button>
+        <a class="btn" href="${esc(wa)}" target="_blank" rel="noopener">שליחה בוואטסאפ</a>
+        <span class="grow"></span>
+        <button id="btnInvite" class="ghost sm" title="הקישור הקודם יפסיק לעבוד">קישור חדש</button>
+      </div>`;
+    $("inviteUrl").onclick = (e) => e.target.select();
+    $("btnCopy").onclick = async () => {
+      try { await navigator.clipboard.writeText(url); toast("הקישור הועתק"); }
+      catch { $("inviteUrl").select(); toast("סמנו והעתיקו את הקישור"); }
+    };
+  }
+  $("btnInvite").onclick = async () => {
+    if (cfg.invite && !confirm("ליצור קישור חדש? הקישור הקודם יפסיק לעבוד.")) return;
+    try { await updateDoc(doc(db, "config", "main"), { invite: newToken() }); }
+    catch (e) { console.error(e); toast("יצירת הקישור נכשלה: " + (e.code || e.message)); }
+  };
+}
+
 $("btnRevert").onclick = () => { loadDraft(); setDirty(false); $("saveMsg").textContent = ""; renderAdmin(); };
 
 $("btnSave").onclick = async () => {
   const out = {
+    ...(cfg?.invite ? { invite: cfg.invite } : {}),
     partners: {},
     questions: draft.questions.map((q) => ({ id: q.id, text: q.text.trim() })).filter((q) => q.text),
   };
