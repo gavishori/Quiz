@@ -206,16 +206,20 @@ const nameOf = (p) => cfg?.partners?.[p]?.name || (p === "p1" ? "בן/בת זו�
 const other = () => (mySlot === "p1" ? "p2" : "p1");
 
 // A question: { id, text, section?, help?, basis?, kind?: ""|"grid"|"multi", rows?:[{id,label}],
+//   cols?:[{id,label}] (grid only: one choice per row per column, e.g. per place),
 //   options?:[string], fields?:[{id,label}], main?: bool (free-text box, default true) }.
-// Answers stay a flat map of strings: "<qid>" main box, "<qid>:<rowId|fieldId>", "<qid>:multi" ("a | b").
+// Answers stay a flat map of strings: "<qid>" main box, "<qid>:<rowId|fieldId>", "<qid>:<rowId>:<colId>",
+// "<qid>:multi" ("a | b").
 function normQ(q) {
   return {
     id: q.id, text: q.text || "", section: q.section || "", help: q.help || "", basis: q.basis || "",
-    kind: q.kind || "", rows: q.rows || [], options: q.options || [], fields: q.fields || [], main: q.main !== false,
+    kind: q.kind || "", rows: q.rows || [], cols: q.cols || [], options: q.options || [], fields: q.fields || [], main: q.main !== false,
   };
 }
 const questions = () => (cfg?.questions || []).filter((q) => q.text?.trim()).map(normQ);
 const MULTI_SEP = " | ";
+const gridCols = (q) => (q.cols.length ? q.cols : [null]);
+const gridKey = (q, r, c) => q.id + ":" + r.id + (c ? ":" + c.id : "");
 const hasAnswer = (ans, q) => Object.entries(ans || {}).some(([k, v]) => (k === q.id || k.startsWith(q.id + ":")) && String(v).trim());
 const para = (s) => esc(s).replace(/\n/g, "<br>");
 
@@ -230,11 +234,11 @@ function questionInputs(q) {
   const a = myAnswers;
   let h = "";
   if (q.kind === "grid" && q.rows.length) {
-    h += `<div class="grid">${q.rows.map((r) => {
-      const k = q.id + ":" + r.id;
-      return `<div class="grow-row"><div class="rl">${esc(r.label)}</div><div class="opts">${q.options.map((o) =>
-        `<label class="chip"><input type="radio" name="${esc(k)}" data-k="${esc(k)}" value="${esc(o)}" ${a[k] === o ? "checked" : ""}><span>${esc(o)}</span></label>`).join("")}</div></div>`;
-    }).join("")}</div>`;
+    h += `<div class="grid">${q.rows.map((r) => `<div class="grow-row"><div class="rl">${esc(r.label)}</div>${gridCols(q).map((c) => {
+      const k = gridKey(q, r, c);
+      return `<div class="opts">${c ? `<span class="cl">${esc(c.label)}</span>` : ""}${q.options.map((o) =>
+        `<label class="chip"><input type="radio" name="${esc(k)}" data-k="${esc(k)}" value="${esc(o)}" ${a[k] === o ? "checked" : ""}><span>${esc(o)}</span></label>`).join("")}</div>`;
+    }).join("")}</div>`).join("")}</div>`;
   }
   if (q.kind === "multi" && q.options.length) {
     const k = q.id + ":multi", sel = (a[k] || "").split(MULTI_SEP);
@@ -255,9 +259,9 @@ function questionAnswers(q, slots, ansOf) {
   const boxes = (k) => slots.map((p) => `<div class="ans ${slots.length > 1 ? p : "mine"}">${who(p)}${fmt(ansOf(p)[k])}</div>`).join("");
   let h = "";
   if (q.kind === "grid" && q.rows.length) {
-    h += `<table class="cmp"><thead><tr><th></th>${slots.map((p) => `<th>${slots.length > 1 ? esc(nameOf(p)) : "התשובה שלי"}</th>`).join("")}</tr></thead><tbody>
+    for (const c of gridCols(q)) h += `${c ? `<div class="sub">${esc(c.label)}</div>` : ""}<table class="cmp"><thead><tr><th></th>${slots.map((p) => `<th>${slots.length > 1 ? esc(nameOf(p)) : "התשובה שלי"}</th>`).join("")}</tr></thead><tbody>
       ${q.rows.map((r) => {
-        const k = q.id + ":" + r.id, vals = slots.map((p) => ansOf(p)[k] || "");
+        const k = gridKey(q, r, c), vals = slots.map((p) => ansOf(p)[k] || "");
         const same = slots.length > 1 && vals[0] && vals[0] === vals[1];
         return `<tr class="${same ? "same" : ""}"><td>${esc(r.label)}</td>${vals.map((v) => `<td>${v ? esc(v) : '<span class="none">—</span>'}</td>`).join("")}</tr>`;
       }).join("")}</tbody></table>`;
@@ -434,6 +438,7 @@ function renderAdminList() {
             <option value="multi" ${q.kind === "multi" ? "selected" : ""}>סימון של כמה אפשרויות</option>
           </select></label>
         <label class="k-grid">שורות הטבלה (שורה לכל פריט)<textarea data-f="rows" rows="3">${esc(q.rows.map((r) => r.label).join("\n"))}</textarea></label>
+        <label class="k-grid">עמודות, למשל מקומות (שורה לכל עמודה, לא חובה)<textarea data-f="cols" rows="2">${esc(q.cols.map((c) => c.label).join("\n"))}</textarea></label>
         <label class="k-opt">אפשרויות (שורה לכל אפשרות)<textarea data-f="options" rows="3">${esc(q.options.join("\n"))}</textarea></label>
         <label>שדות להשלמה (שורה לכל שדה)<textarea data-f="fields" rows="2">${esc(q.fields.map((f) => f.label).join("\n"))}</textarea></label>
         <label class="inline"><input type="checkbox" data-f="main" ${q.main ? "checked" : ""}> תיבת תשובה חופשית</label>
@@ -454,7 +459,7 @@ function renderAdminList() {
       const f = el.dataset.f;
       el.oninput = el.onchange = () => {
         if (el.tagName === "TEXTAREA") autoGrow(el);
-        if (f === "rows" || f === "fields") q[f] = relabel(q[f], el.value);
+        if (f === "rows" || f === "fields" || f === "cols") q[f] = relabel(q[f], el.value);
         else if (f === "options") q.options = lines(el.value);
         else if (f === "main") q.main = el.checked;
         else if (f === "kind") { q.kind = el.value; li.dataset.kind = el.value; }
@@ -531,7 +536,7 @@ $("btnSave").onclick = async () => {
     title: draft.title.trim(), intro: draft.intro.trim(), outro: draft.outro.trim(),
     questions: draft.questions.map(normQ).map((q) => ({
       ...q, text: q.text.trim(), section: q.section.trim(), help: q.help.trim(), basis: q.basis.trim(),
-      rows: q.kind === "grid" ? q.rows : [], options: q.kind ? q.options : [],
+      rows: q.kind === "grid" ? q.rows : [], cols: q.kind === "grid" ? q.cols : [], options: q.kind ? q.options : [],
     })).filter((q) => q.text),
   };
   for (const p of SLOTS) {
