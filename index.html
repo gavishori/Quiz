@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#7c2d5a">
+  <title>שאלון זוגי</title>
+  <link rel="stylesheet" href="style.css?v=1">
+</head>
+<body>
+  <header>
+    <a class="gavish-hub" href="https://gavishori.github.io/" title="גביש">💎</a>
+    <h1>💞 שאלון זוגי</h1>
+    <span class="grow"></span>
+    <nav id="tabs" hidden>
+      <button id="tabQuiz" class="tab on">שאלון</button>
+      <button id="tabAdmin" class="tab">ניהול</button>
+    </nav>
+    <button id="btnOut" class="ghost" hidden title="יציאה">יציאה</button>
+  </header>
+
+  <main>
+    <section id="vLoading" class="card center">טוען…</section>
+
+    <section id="vSignIn" class="card center" hidden>
+      <p>כדי להיכנס לשאלון יש להתחבר עם חשבון Google.</p>
+      <button id="btnIn" class="primary">כניסה עם Google</button>
+      <p id="signErr" class="err"></p>
+    </section>
+
+    <section id="vDenied" class="card center" hidden>
+      <p>החשבון <b id="deniedEmail"></b> לא מורשה לשאלון הזה.</p>
+    </section>
+
+    <section id="vEmpty" class="card center" hidden>
+      <p>השאלון עוד לא הוגדר.</p>
+    </section>
+
+    <!-- partner: answering / waiting / results -->
+    <section id="vQuiz" hidden>
+      <div id="quizHead" class="card"></div>
+      <ol id="quizList" class="qlist"></ol>
+      <div id="quizFoot" class="foot"></div>
+    </section>
+
+    <!-- admin -->
+    <section id="vAdmin" hidden>
+      <div class="card">
+        <h2>בני הזוג</h2>
+        <p class="hint">הראשון מופיע תמיד למעלה במסך התוצאות.</p>
+        <div class="partner">
+          <label>שם 1 <input id="p1name" maxlength="40"></label>
+          <label>מייל Gmail של 1 <input id="p1email" type="email" dir="ltr" maxlength="120"></label>
+        </div>
+        <div class="partner">
+          <label>שם 2 <input id="p2name" maxlength="40"></label>
+          <label>מייל Gmail של 2 <input id="p2email" type="email" dir="ltr" maxlength="120"></label>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>שאלות <span id="qCount" class="muted"></span></h2>
+        <p id="adminWarn" class="warn" hidden></p>
+        <ol id="adminList" class="alist"></ol>
+        <button id="btnAdd" class="ghost">+ הוספת שאלה</button>
+      </div>
+
+      <div class="foot sticky">
+        <span id="saveMsg" class="muted"></span>
+        <span class="grow"></span>
+        <button id="btnRevert" class="ghost" disabled>ביטול שינויים</button>
+        <button id="btnSave" class="primary" disabled>שמירה</button>
+      </div>
+
+      <div class="card danger">
+        <h2>סבב חדש</h2>
+        <p class="hint">מוחק את כל התשובות ואת סימוני "סיימתי" של שניכם. השאלות ובני הזוג נשארים.</p>
+        <p id="roundState" class="muted"></p>
+        <button id="btnReset" class="bad">מחיקת כל התשובות</button>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" hidden></div>
+  <script type="module" src="app.js?v=1"></script>
+</body>
+</html>

@@ -1,0 +1,45 @@
+rules_version = '2';
+// Couple quiz.
+//  config/main   : questions + the two partners (name, email). Admin writes, partners read.
+//  answers/{p}   : one partner's answers. Only that partner reads/writes, until both are done.
+//  status/{p}    : { done: true } once a partner pressed "סיימתי". Final; only admin reset deletes it.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null && request.auth.token.email_verified == true; }
+    function me() { return request.auth.token.email.lower(); }
+    function isAdmin() { return signedIn() && me() == 'gavishori@gmail.com'; }
+    function cfg() { return get(/databases/$(database)/documents/config/main).data; }
+    function isSlot(p) { return p == 'p1' || p == 'p2'; }
+    function owns(p) {
+      return signedIn() && isSlot(p)
+        && exists(/databases/$(database)/documents/config/main)
+        && cfg().partners[p].email == me();
+    }
+    function isPartner() { return owns('p1') || owns('p2'); }
+    function isDone(p) {
+      return exists(/databases/$(database)/documents/status/$(p))
+        && get(/databases/$(database)/documents/status/$(p)).data.done == true;
+    }
+    function bothDone() { return isDone('p1') && isDone('p2'); }
+
+    match /config/main {
+      allow read: if isAdmin() || isPartner();
+      allow write: if isAdmin();
+    }
+
+    match /status/{p} {
+      allow read: if isAdmin() || isPartner();
+      allow create: if owns(p) && request.resource.data.keys().hasOnly(['done', 'at'])
+        && request.resource.data.done == true;
+      allow delete: if isAdmin();
+    }
+
+    match /answers/{p} {
+      allow read: if owns(p) || ((isAdmin() || isPartner()) && bothDone());
+      allow create, update: if owns(p) && !isDone(p)
+        && request.resource.data.keys().hasOnly(['answers', 'at'])
+        && request.resource.data.answers is map;
+      allow delete: if isAdmin();
+    }
+  }
+}
