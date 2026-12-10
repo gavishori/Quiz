@@ -254,7 +254,10 @@ function answerKeys(q) {
   return ks;
 }
 const hasAnswer = (ans, q) => answerKeys(q).some((k) => String(ans?.[k] ?? "").trim());
-const para = (s) => esc(s).replace(/\n/g, "<br>");
+// text with line breaks; [label](https://…) becomes a link that opens in a new tab
+const para = (s) => esc(s)
+  .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+  .replace(/\n/g, "<br>");
 
 function questionHead(q) {
   return `<div class="qt">${esc(q.text)}</div>
@@ -475,7 +478,7 @@ function renderAdminList() {
       <details ${openDetails.has(q.id) ? "open" : ""}><summary>הסבר, בחירות ושדות${q.help || q.kind || q.fields.length || !q.main ? " ●" : ""}</summary>
         <label>כותרת מקטע לפני השאלה (לא חובה)<input data-f="section" maxlength="120" value="${esc(q.section)}"></label>
         <label>מה הכוונה (הסבר שמופיע מתחת לשאלה)<textarea data-f="help" rows="2" maxlength="3000">${esc(q.help)}</textarea></label>
-        <label>על מה מבוסס (נפתח בלחיצה)<textarea data-f="basis" rows="2" maxlength="3000">${esc(q.basis)}</textarea></label>
+        <label>על מה מבוסס (נפתח בלחיצה). קישור כותבים כך: [שם](https://…)<textarea data-f="basis" rows="2" maxlength="3000">${esc(q.basis)}</textarea></label>
         <label>סוג בחירה
           <select data-f="kind">
             <option value="" ${q.kind === "" ? "selected" : ""}>בלי בחירה</option>

@@ -143,3 +143,4 @@ select { font: inherit; color: var(--ink); background: var(--bg); border: 1px so
 .dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; }
 .dot.no { background: #e53935; }
 .dot.yes { background: #22a35a; }
+.basis a, .intro a { color: #b0306f; text-decoration: underline; text-underline-offset: 2px; }
