@@ -51,6 +51,14 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // which questions a partner has answered (ids only, no content) for the admin's marker
+    match /progress/{p} {
+      allow read: if isAdmin() || isPartner();
+      allow create, update: if owns(p) && request.resource.data.keys().hasOnly(['answered', 'at'])
+        && request.resource.data.answered is list;
+      allow delete: if isAdmin();
+    }
+
     match /answers/{p} {
       allow read: if owns(p) || ((isAdmin() || isPartner()) && bothDone());
       allow create, update: if owns(p) && !isDone(p)

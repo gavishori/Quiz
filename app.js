@@ -45,6 +45,7 @@ let cfg = null;           // { partners:{p1:{name,email},p2:{..}}, questions:[{i
 let cfgLoaded = false;
 let mySlot = null;        // "p1" | "p2" | null
 const status = { p1: false, p2: false };
+const progress = { p1: [], p2: [] }; // ids of questions each partner answered (no content); shown in admin
 let myAnswers = null;     // { qid: text } — local copy is the source of truth while typing
 const results = { p1: null, p2: null };
 let view = "quiz";        // "quiz" | "admin" (tab)
@@ -157,12 +158,16 @@ function listenStatus() {
       syncResults();
       route();
     }, (err) => console.error("status", p, err)));
+    if (isAdmin) unsubs.push(onSnapshot(doc(db, "progress", p), (snap) => {
+      progress[p] = (snap.exists() && snap.data().answered) || [];
+      paintProgress();
+    }, (err) => console.error("progress", p, err)));
   }
 }
 
 function listenMine() {
   unsubs.push(onSnapshot(doc(db, "answers", mySlot), (snap) => {
-    if (myAnswers === null) { myAnswers = snap.exists() ? { ...(snap.data().answers || {}) } : {}; route(); }
+    if (myAnswers === null) { myAnswers = snap.exists() ? { ...(snap.data().answers || {}) } : {}; route(); writeProgress(); }
   }, (err) => console.error("answers", err)));
 }
 
@@ -220,7 +225,16 @@ const questions = () => (cfg?.questions || []).filter((q) => q.text?.trim()).map
 const MULTI_SEP = " | ";
 const gridCols = (q) => (q.cols.length ? q.cols : [null]);
 const gridKey = (q, r, c) => q.id + ":" + r.id + (c ? ":" + c.id : "");
-const hasAnswer = (ans, q) => Object.entries(ans || {}).some(([k, v]) => (k === q.id || k.startsWith(q.id + ":")) && String(v).trim());
+// the answer keys a question currently has (answers left over from an older version of it don't count)
+function answerKeys(q) {
+  const ks = [];
+  if (q.kind === "grid") for (const r of q.rows) for (const c of gridCols(q)) ks.push(gridKey(q, r, c));
+  if (q.kind === "multi") ks.push(q.id + ":multi");
+  for (const f of q.fields) ks.push(q.id + ":" + f.id);
+  if (q.main) ks.push(q.id);
+  return ks;
+}
+const hasAnswer = (ans, q) => answerKeys(q).some((k) => String(ans?.[k] ?? "").trim());
 const para = (s) => esc(s).replace(/\n/g, "<br>");
 
 function questionHead(q) {
@@ -343,9 +357,21 @@ function queueSave() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveNow, 700);
 }
+let lastProgress = null;
+function writeProgress() {
+  if (!mySlot || !myAnswers || status[mySlot]) return;
+  const answered = questions().filter((q) => hasAnswer(myAnswers, q)).map((q) => q.id);
+  const key = answered.join(",");
+  if (key === lastProgress) return;
+  lastProgress = key;
+  setDoc(doc(db, "progress", mySlot), { answered, at: serverTimestamp() })
+    .catch((e) => { lastProgress = null; console.error("progress", e); });
+}
+
 async function saveNow() {
   clearTimeout(saveTimer); saveTimer = null;
   const p = setDoc(doc(db, "answers", mySlot), { answers: { ...myAnswers }, at: serverTimestamp() });
+  writeProgress();
   saving = p;
   try { await p; const s = $("saveState"); if (s && saving === p) s.textContent = "נשמר ✓"; }
   catch (e) { console.error(e); const s = $("saveState"); if (s) s.textContent = "⚠ השמירה נכשלה – בדוק חיבור"; throw e; }
@@ -446,6 +472,7 @@ function renderAdminList() {
       <div class="row">
         <button class="ghost sm up" ${i === 0 ? "disabled" : ""} title="למעלה">▲</button>
         <button class="ghost sm down" ${i === qs.length - 1 ? "disabled" : ""} title="למטה">▼</button>
+        <span class="seen" data-q="${esc(q.id)}"></span>
         <button class="ghost sm del" title="מחיקה">🗑</button>
       </div></li>`;
   }).join("") || `<p class="muted">אין עדיין שאלות.</p>`;
@@ -475,7 +502,18 @@ function renderAdminList() {
       draft.questions.splice(i, 1); setDirty(); renderAdminList();
     };
   });
+  paintProgress();
 }
+// mark questions the other partner has answered (only that they did, never what)
+function paintProgress() {
+  const others = SLOTS.filter((p) => p !== mySlot);
+  $("adminList").querySelectorAll(".seen").forEach((el) => {
+    const who = others.filter((p) => progress[p].includes(el.dataset.q));
+    el.textContent = who.length ? "✓ " + (others.length > 1 ? who.map(nameOf).join(", ") : "ענה/תה") : "";
+    el.title = who.length ? who.map(nameOf).join(" ו") + " כתב/ה משהו בשאלה הזו" : "";
+  });
+}
+
 function move(i, d) {
   const qs = draft.questions; [qs[i], qs[i + d]] = [qs[i + d], qs[i]];
   setDirty(); renderAdminList();
@@ -560,7 +598,7 @@ $("btnReset").onclick = async () => {
   if (!confirm("למחוק את כל התשובות של שניכם ואת סימוני \"סיימתי\"?\nאי אפשר לשחזר.")) return;
   try {
     const b = writeBatch(db);
-    for (const p of SLOTS) { b.delete(doc(db, "answers", p)); b.delete(doc(db, "status", p)); }
+    for (const p of SLOTS) { b.delete(doc(db, "answers", p)); b.delete(doc(db, "status", p)); b.delete(doc(db, "progress", p)); }
     await b.commit();
     myAnswers = mySlot ? {} : null; quizKey = "";
     toast("התשובות נמחקו. אפשר להתחיל סבב חדש.");
