@@ -504,13 +504,15 @@ function renderAdminList() {
   });
   paintProgress();
 }
-// mark questions the other partner has answered (only that they did, never what)
+// a dot per other partner next to each question: green = they wrote something, red = not yet (never what)
 function paintProgress() {
   const others = SLOTS.filter((p) => p !== mySlot);
   $("adminList").querySelectorAll(".seen").forEach((el) => {
-    const who = others.filter((p) => progress[p].includes(el.dataset.q));
-    el.textContent = who.length ? "✓ " + (others.length > 1 ? who.map(nameOf).join(", ") : "ענה/תה") : "";
-    el.title = who.length ? who.map(nameOf).join(" ו") + " כתב/ה משהו בשאלה הזו" : "";
+    el.innerHTML = others.map((p) => {
+      const yes = progress[p].includes(el.dataset.q);
+      const tip = `${nameOf(p)}: ${yes ? "כתב/ה משהו" : "עוד לא התייחס/ה"}`;
+      return `<span class="dot ${yes ? "yes" : "no"}" title="${esc(tip)}" aria-label="${esc(tip)}"></span>`;
+    }).join("");
   });
 }
 
