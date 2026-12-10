@@ -1,7 +1,7 @@
 rules_version = '2';
 // Couple quiz.
-//  config/main   : questions + the two partners (name, email). Admin writes, partners read.
-//  answers/{p}   : one partner's answers. Only that partner reads/writes, until both are done.
+//  config/main   : questions + the partners p1, p2 and optional p3 (name, email). Admin writes, partners read.
+//  answers/{p}   : one partner's answers. Only that partner reads/writes, until all of them are done.
 //  status/{p}    : { done: true } once a partner pressed "סיימתי". Final; only admin reset deletes it.
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -9,38 +9,52 @@ service cloud.firestore {
     function me() { return request.auth.token.email.lower(); }
     function isAdmin() { return signedIn() && me() == 'gavishori@gmail.com'; }
     function cfg() { return get(/databases/$(database)/documents/config/main).data; }
-    function isSlot(p) { return p == 'p1' || p == 'p2'; }
+    function isSlot(p) { return p == 'p1' || p == 'p2' || p == 'p3'; }
+    function slotOf(ps, p) { return ps.get(p, {'name': '', 'email': ''}); }
     function owns(p) {
       return signedIn() && isSlot(p)
         && exists(/databases/$(database)/documents/config/main)
-        && cfg().partners[p].email == me();
+        && slotOf(cfg().partners, p).email == me();
     }
-    function isPartner() { return owns('p1') || owns('p2'); }
+    function isPartner() { return owns('p1') || owns('p2') || owns('p3'); }
     function isDone(p) {
       return exists(/databases/$(database)/documents/status/$(p))
         && get(/databases/$(database)/documents/status/$(p)).data.done == true;
     }
-    function bothDone() { return isDone('p1') && isDone('p2'); }
+    // p3 takes part only once it has an email
+    function bothDone() {
+      return isDone('p1') && isDone('p2') && (slotOf(cfg().partners, 'p3').email == '' || isDone('p3'));
+    }
+    // an invite claim that puts me into the empty slot s and changes nothing else
+    function fills(s, old, nu) {
+      return slotOf(old.partners, s).email == ''
+        && nu.partners[s].keys().hasOnly(['name', 'email'])
+        && nu.partners[s].email == me()
+        && (nu.partners[s].name == slotOf(old.partners, s).name || slotOf(old.partners, s).name == '');
+    }
 
     match /config/main {
       allow read: if isAdmin() || isPartner();
       allow write: if isAdmin() || joinsByInvite();
 
-      // Invite link: whoever knows config.invite (sent by the admin as a link) can put their own
-      // email into the empty partner-2 slot, once. They can't read config until they've joined.
+      // Invite links: whoever knows config.invite (slot 2) or config.invite3 (slot 3), sent by the admin
+      // as a link, can put their own email into that empty slot, once. Slot 3 opens only after slot 2 is
+      // taken, and has its own token, so the link sent for slot 2 can't fill it. No reading before joining.
       function joinsByInvite() {
         let old = resource.data;
         let nu = request.resource.data;
         return signedIn()
-          && old.invite is string && old.invite.size() >= 20
-          && nu.claim == old.invite
-          && old.partners.p2.email == ''
-          && old.partners.p1.email != me()
           && nu.diff(old).affectedKeys().hasOnly(['partners', 'claim'])
+          && nu.partners.keys().hasOnly(['p1', 'p2', 'p3'])
           && nu.partners.p1 == old.partners.p1
-          && nu.partners.p2.keys().hasOnly(['name', 'email'])
-          && nu.partners.p2.email == me()
-          && (nu.partners.p2.name == old.partners.p2.name || old.partners.p2.name == '');
+          && old.partners.p1.email != me()
+          && slotOf(old.partners, 'p2').email != me()
+          && slotOf(old.partners, 'p3').email != me()
+          && ((old.get('invite', '') is string && old.get('invite', '').size() >= 20 && nu.claim == old.invite
+                && fills('p2', old, nu) && slotOf(nu.partners, 'p3') == slotOf(old.partners, 'p3'))
+            || (old.get('invite3', '') is string && old.get('invite3', '').size() >= 20 && nu.claim == old.invite3
+                && slotOf(old.partners, 'p2').email != ''
+                && nu.partners.p2 == old.partners.p2 && fills('p3', old, nu)));
       }
     }
 

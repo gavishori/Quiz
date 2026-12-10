@@ -16,7 +16,7 @@ const auth = getAuth(app);
 const db = getFirestore(app);
 
 const ADMIN = "gavishori@gmail.com"; // must match firestore.rules
-const SLOTS = ["p1", "p2"];
+const SLOTS = ["p1", "p2", "p3"]; // p3 is optional: it takes part only once it has an email
 const MAX_ANSWER = 3000;
 
 const $ = (id) => document.getElementById(id);
@@ -44,10 +44,10 @@ let isAdmin = false;
 let cfg = null;           // { partners:{p1:{name,email},p2:{..}}, questions:[{id,text}] } | null
 let cfgLoaded = false;
 let mySlot = null;        // "p1" | "p2" | null
-const status = { p1: false, p2: false };
-const progress = { p1: [], p2: [] }; // ids of questions each partner answered (no content); shown in admin
+const status = { p1: false, p2: false, p3: false };
+const progress = { p1: [], p2: [], p3: [] }; // ids of questions each partner answered (no content); shown in admin
 let myAnswers = null;     // { qid: text } — local copy is the source of truth while typing
-const results = { p1: null, p2: null };
+const results = { p1: null, p2: null, p3: null };
 let view = "quiz";        // "quiz" | "admin" (tab)
 let unsubs = [];
 let resultUnsubs = [];
@@ -94,19 +94,21 @@ function stopAll() {
   unsubs.forEach((u) => u()); unsubs = [];
   stopResults();
   cfg = null; cfgLoaded = false; mySlot = null; myAnswers = null;
-  status.p1 = status.p2 = false; quizKey = ""; draft = null; dirty = false;
+  SLOTS.forEach((p) => (status[p] = false)); quizKey = ""; draft = null; dirty = false;
 }
-function stopResults() { resultUnsubs.forEach((u) => u()); resultUnsubs = []; results.p1 = results.p2 = null; }
+function stopResults() { resultUnsubs.forEach((u) => u()); resultUnsubs = []; SLOTS.forEach((p) => (results[p] = null)); }
 
 function listenConfig() {
   unsubs.push(onSnapshot(doc(db, "config", "main"), (snap) => {
     const prev = cfg;
     cfg = snap.exists() ? snap.data() : null;
-    // partner 2 joined by invite while the admin has unsaved edits: take the join into the draft
-    const p2 = cfg?.partners?.p2;
-    if (draft && dirty && p2?.email && draft.partners.p2.email === (prev?.partners?.p2?.email || "")) {
-      draft.partners.p2.email = p2.email;
-      if (!draft.partners.p2.name) draft.partners.p2.name = p2.name || "";
+    // someone joined by invite while the admin has unsaved edits: take the join into the draft
+    for (const s of ["p2", "p3"]) {
+      const j = cfg?.partners?.[s];
+      if (draft && dirty && j?.email && draft.partners[s].email === (prev?.partners?.[s]?.email || "")) {
+        draft.partners[s].email = j.email;
+        if (!draft.partners[s].name) draft.partners[s].name = j.name || "";
+      }
     }
     cfgLoaded = true;
     if (pendingInvite()) clearInvite(); // already allowed in (admin or partner); nothing to claim
@@ -133,10 +135,20 @@ function listenConfig() {
 async function joinByInvite(token) {
   const ref = doc(db, "config", "main");
   const first = (auth.currentUser?.displayName || "").trim().split(/\s+/)[0] || "";
+  // The link fills slot 2, or slot 3 once 2 is taken (each slot has its own link). The rules decide which
+  // one this token opens, so try 2 then 3; the name is only accepted when the admin left that name empty.
+  const tryJoin = async () => {
+    let last;
+    for (const s of ["p2", "p3"]) for (const withName of first ? [true, false] : [false]) {
+      try {
+        await updateDoc(ref, { [`partners.${s}.email`]: me, ...(withName ? { [`partners.${s}.name`]: first } : {}), claim: token });
+        return;
+      } catch (e) { if (e.code !== "permission-denied") throw e; last = e; }
+    }
+    throw last;
+  };
   try {
-    // The name is only accepted when the admin left partner 2's name empty, so try with it, then without.
-    try { await updateDoc(ref, { "partners.p2.email": me, "partners.p2.name": first, claim: token }); }
-    catch (e) { if (e.code !== "permission-denied" || !first) throw e; await updateDoc(ref, { "partners.p2.email": me, claim: token }); }
+    await tryJoin();
     clearInvite();
     toast("הצטרפת לשאלון 💞");
     stopAll(); show("vLoading"); listenConfig();
@@ -171,11 +183,14 @@ function listenMine() {
   }, (err) => console.error("answers", err)));
 }
 
-function bothDone() { return status.p1 && status.p2; }
+// the slots taking part in this round: 1 and 2 always, 3 only once it has an email
+const active = () => SLOTS.filter((p) => p !== "p3" || cfg?.partners?.p3?.email);
+function bothDone() { return active().every((p) => status[p]); }
+const together = () => (active().length > 2 ? "כולכם" : "שניכם");
 
 function syncResults() {
   if (bothDone() && !resultUnsubs.length) {
-    for (const p of SLOTS) {
+    for (const p of active()) {
       resultUnsubs.push(onSnapshot(doc(db, "answers", p), (snap) => {
         results[p] = snap.exists() ? snap.data().answers || {} : {};
         route();
@@ -207,8 +222,12 @@ function route() {
 }
 
 // ---------- quiz (partner) ----------
-const nameOf = (p) => cfg?.partners?.[p]?.name || (p === "p1" ? "בן/בת זוג 1" : "בן/בת זוג 2");
-const other = () => (mySlot === "p1" ? "p2" : "p1");
+const nameOf = (p) => cfg?.partners?.[p]?.name || `משתתף/ת ${p.slice(1)}`;
+// the others' names, e.g. "ארז" or "ארז ודנה"
+const othersNames = () => {
+  const n = active().filter((p) => p !== mySlot).map(nameOf);
+  return n.length > 1 ? n.slice(0, -1).join(", ") + " ו" + n[n.length - 1] : n[0] || "";
+};
 
 // A question: { id, text, section?, help?, basis?, kind?: ""|"grid"|"multi", rows?:[{id,label}],
 //   cols?:[{id,label}] (grid only: one choice per row per column, e.g. per place),
@@ -276,7 +295,7 @@ function questionAnswers(q, slots, ansOf) {
     for (const c of gridCols(q)) h += `${c ? `<div class="sub">${esc(c.label)}</div>` : ""}<table class="cmp"><thead><tr><th></th>${slots.map((p) => `<th>${slots.length > 1 ? esc(nameOf(p)) : "התשובה שלי"}</th>`).join("")}</tr></thead><tbody>
       ${q.rows.map((r) => {
         const k = gridKey(q, r, c), vals = slots.map((p) => ansOf(p)[k] || "");
-        const same = slots.length > 1 && vals[0] && vals[0] === vals[1];
+        const same = slots.length > 1 && vals[0] && vals.every((v) => v === vals[0]);
         return `<tr class="${same ? "same" : ""}"><td>${esc(r.label)}</td>${vals.map((v) => `<td>${v ? esc(v) : '<span class="none">—</span>'}</td>`).join("")}</tr>`;
       }).join("")}</tbody></table>`;
   }
@@ -294,8 +313,8 @@ const outroHtml = () => (cfg?.outro?.trim() ? `<div class="card outro">${para(cf
 
 function renderQuiz() {
   const qs = questions();
-  const mode = bothDone() ? (results.p1 && results.p2 ? "results" : "loading") : status[mySlot] ? "waiting" : "answer";
-  const key = mode + "|" + JSON.stringify(cfg?.questions) + cfg?.title + cfg?.intro + cfg?.outro + nameOf("p1") + nameOf("p2");
+  const mode = bothDone() ? (active().every((p) => results[p]) ? "results" : "loading") : status[mySlot] ? "waiting" : "answer";
+  const key = mode + "|" + JSON.stringify(cfg?.questions) + cfg?.title + cfg?.intro + cfg?.outro + active().map(nameOf).join();
   if (key === quizKey) return; // don't rebuild while typing
   quizKey = key;
 
@@ -304,7 +323,7 @@ function renderQuiz() {
 
   if (mode === "answer") {
     head.innerHTML = `${introHtml()}<p class="hello">שלום ${esc(nameOf(mySlot))} 👋 ${qs.length} שאלות. כל תשובה נשמרת לבד תוך כדי כתיבה,
-      ואפשר לחזור ולערוך עד שלוחצים <b>סיימתי</b>. התשובות של ${esc(nameOf(other()))} יופיעו רק כששניכם תסיימו.</p>
+      ואפשר לחזור ולערוך עד שלוחצים <b>סיימתי</b>. התשובות של ${esc(othersNames())} יופיעו רק כש${together()} תסיימו.</p>
       <p id="saveState" class="muted"></p>`;
     list.innerHTML = qs.map((q) => `${sectionLi(q)}<li class="q">${questionHead(q)}${questionInputs(q)}</li>`).join("");
     list.querySelectorAll("textarea").forEach((ta) => {
@@ -328,17 +347,17 @@ function renderQuiz() {
     foot.innerHTML = `${outroHtml()}<button id="btnDone" class="primary big">סיימתי ✓</button>`;
     $("btnDone").onclick = finish;
   } else if (mode === "waiting") {
-    head.innerHTML = `${introHtml()}<p class="hello">✓ סיימת. מחכים ל${esc(nameOf(other()))}… ברגע ששניכם תסיימו יופיעו כאן התשובות של שניכם.</p>
+    head.innerHTML = `${introHtml()}<p class="hello">✓ סיימת. מחכים ל${esc(othersNames())}… ברגע ש${together()} תסיימו יופיעו כאן התשובות של ${together()}.</p>
       <p class="muted">אלה התשובות שלך (נעולות לעריכה):</p>`;
     list.innerHTML = qs.map((q) => `${sectionLi(q)}<li class="q">${questionHead(q)}${questionAnswers(q, [mySlot], () => myAnswers)}</li>`).join("");
     foot.innerHTML = outroHtml();
   } else if (mode === "loading") {
-    head.innerHTML = `<p>שניכם סיימתם! טוען תשובות…</p>`; list.innerHTML = ""; foot.innerHTML = "";
+    head.innerHTML = `<p>${together()} סיימתם! טוען תשובות…</p>`; list.innerHTML = ""; foot.innerHTML = "";
   } else {
     head.innerHTML = `${cfg?.title?.trim() ? `<h2 class="qtitle">${esc(cfg.title)}</h2>` : ""}
-      <p class="hello">🎉 שניכם סיימתם. הנה התשובות. בטבלאות, שורה מסומנת היא מקום שבו בחרתם אותו דבר.</p>
+      <p class="hello">🎉 ${together()} סיימתם. הנה התשובות. בטבלאות, שורה מסומנת היא מקום שבו בחרתם אותו דבר.</p>
       ${cfg?.intro?.trim() ? `<details class="basis"><summary>הקדמה</summary><div>${para(cfg.intro)}</div></details>` : ""}`;
-    list.innerHTML = qs.map((q) => `${sectionLi(q)}<li class="q">${questionHead(q)}${questionAnswers(q, SLOTS, (p) => results[p])}</li>`).join("");
+    list.innerHTML = qs.map((q) => `${sectionLi(q)}<li class="q">${questionHead(q)}${questionAnswers(q, active(), (p) => results[p])}</li>`).join("");
     foot.innerHTML = outroHtml();
   }
 }
@@ -396,7 +415,7 @@ async function finish() {
 let draft = null, dirty = false;
 
 function loadDraft() {
-  const base = cfg || { title: "", intro: "", outro: "", partners: { p1: { name: "", email: ADMIN }, p2: { name: "", email: "" } }, questions: [] };
+  const base = cfg || { title: "", intro: "", outro: "", partners: { p1: { name: "", email: ADMIN }, p2: { name: "", email: "" }, p3: { name: "", email: "" } }, questions: [] };
   draft = JSON.parse(JSON.stringify(base));
   for (const p of SLOTS) draft.partners[p] ||= { name: "", email: "" };
   draft.questions ||= [];
@@ -425,12 +444,12 @@ function renderAdmin() {
   }
   if (!$("adminList").contains(document.activeElement)) renderAdminList();
   renderInvite();
-  const anyDone = status.p1 || status.p2;
+  const anyDone = SLOTS.some((p) => status[p]);
   $("adminWarn").hidden = !anyDone;
   $("adminWarn").textContent = bothDone()
-    ? "שניכם כבר סיימתם. שינוי בשאלות ישנה את מסך התוצאות; שאלה שנמחקת תיעלם ממנו, ושאלה חדשה תופיע בלי תשובות. לסבב חדש מחקו את התשובות למטה."
+    ? "כולם כבר סיימו. שינוי בשאלות ישנה את מסך התוצאות; שאלה שנמחקת תיעלם ממנו, ושאלה חדשה תופיע בלי תשובות. לסבב חדש מחקו את התשובות למטה."
     : "מישהו כבר לחץ סיימתי ולא יוכל לענות על שאלות חדשות או ערוכות.";
-  $("roundState").textContent = SLOTS.map((p) => `${nameOf(p)}: ${status[p] ? "סיים/ה ✓" : "עוד לא סיים/ה"}`).join(" · ");
+  $("roundState").textContent = active().map((p) => `${nameOf(p)}: ${status[p] ? "סיים/ה ✓" : "עוד לא סיים/ה"}`).join(" · ");
   setDirty(dirty);
 }
 
@@ -506,7 +525,7 @@ function renderAdminList() {
 }
 // a dot per other partner next to each question: green = they wrote something, red = not yet (never what)
 function paintProgress() {
-  const others = SLOTS.filter((p) => p !== mySlot);
+  const others = active().filter((p) => p !== mySlot);
   $("adminList").querySelectorAll(".seen").forEach((el) => {
     el.innerHTML = others.map((p) => {
       const yes = progress[p].includes(el.dataset.q);
@@ -533,20 +552,26 @@ for (const p of SLOTS) {
   $(p + "name").oninput = (e) => { draft.partners[p].name = e.target.value; setDirty(); };
   $(p + "email").oninput = (e) => { draft.partners[p].email = e.target.value; setDirty(); };
 }
+// each joinable slot has its own link, so the link already sent for slot 2 can't fill slot 3
+const SLOT_INVITE = { p2: "invite", p3: "invite3" };
 function renderInvite() {
-  const box = $("inviteBox"), p2 = cfg?.partners?.p2?.email;
+  const box = $("inviteBox");
   if (!cfg) { box.innerHTML = `<p class="muted">שמרו קודם את השאלון, ואז אפשר ליצור קישור הזמנה.</p>`; return; }
-  if (p2) {
-    box.innerHTML = `<p class="muted">✓ בן/בת זוג 2 מחובר/ת: <bdi dir="ltr">${esc(p2)}</bdi>. כדי להזמין מישהו אחר, מחקו את המייל, שמרו וצרו קישור חדש.</p>`;
+  const joined = ["p2", "p3"].filter((s) => cfg.partners?.[s]?.email);
+  const slot = ["p2", "p3"].find((s) => !cfg.partners?.[s]?.email);
+  let h = joined.map((s) => `<p class="muted">✓ ${s.slice(1)} מחובר/ת: <bdi dir="ltr">${esc(cfg.partners[s].email)}</bdi></p>`).join("");
+  if (!slot) {
+    box.innerHTML = h + `<p class="muted">כל המקומות תפוסים. כדי להזמין מישהו אחר, מחקו מייל, שמרו וצרו קישור חדש.</p>`;
     return;
   }
-  if (!cfg.invite) {
-    box.innerHTML = `<p class="muted">לא צריך לדעת את המייל: צרו קישור ושלחו אותו. מי שייכנס דרכו עם Google יצורף כבן/בת זוג 2.</p>
-      <button id="btnInvite" class="primary">יצירת קישור הזמנה</button>`;
+  const n = slot.slice(1), key = SLOT_INVITE[slot], token = cfg[key];
+  if (!token) {
+    h += `<p class="muted">לא צריך לדעת את המייל: צרו קישור ושלחו אותו. מי שייכנס דרכו עם Google יצורף כמשתתף/ת ${n}.</p>
+      <button id="btnInvite" class="primary">יצירת קישור הזמנה ל־${n}</button>`;
   } else {
-    const url = inviteUrl(cfg.invite);
-    const wa = "https://wa.me/?text=" + encodeURIComponent("בוא/י לענות על השאלון הזוגי שלנו 💞\n" + url);
-    box.innerHTML = `<p class="muted">שלחו את הקישור. מי שייכנס דרכו עם Google יצורף כבן/בת זוג 2 (פעם אחת בלבד).</p>
+    const url = inviteUrl(token);
+    const wa = "https://wa.me/?text=" + encodeURIComponent("בוא/י לענות על השאלון שלנו 💞\n" + url);
+    h += `<p class="muted">שלחו את הקישור. מי שייכנס דרכו עם Google יצורף כמשתתף/ת ${n} (פעם אחת בלבד).</p>
       <input id="inviteUrl" dir="ltr" readonly value="${esc(url)}">
       <div class="row">
         <button id="btnCopy" class="primary">העתקה</button>
@@ -554,6 +579,10 @@ function renderInvite() {
         <span class="grow"></span>
         <button id="btnInvite" class="ghost sm" title="הקישור הקודם יפסיק לעבוד">קישור חדש</button>
       </div>`;
+  }
+  box.innerHTML = h;
+  if (token) {
+    const url = inviteUrl(token);
     $("inviteUrl").onclick = (e) => e.target.select();
     $("btnCopy").onclick = async () => {
       try { await navigator.clipboard.writeText(url); toast("הקישור הועתק"); }
@@ -561,8 +590,8 @@ function renderInvite() {
     };
   }
   $("btnInvite").onclick = async () => {
-    if (cfg.invite && !confirm("ליצור קישור חדש? הקישור הקודם יפסיק לעבוד.")) return;
-    try { await updateDoc(doc(db, "config", "main"), { invite: newToken() }); }
+    if (token && !confirm("ליצור קישור חדש? הקישור הקודם יפסיק לעבוד.")) return;
+    try { await updateDoc(doc(db, "config", "main"), { [key]: newToken() }); }
     catch (e) { console.error(e); toast("יצירת הקישור נכשלה: " + (e.code || e.message)); }
   };
 }
@@ -572,6 +601,7 @@ $("btnRevert").onclick = () => { loadDraft(); setDirty(false); $("saveMsg").text
 $("btnSave").onclick = async () => {
   const out = {
     ...(cfg?.invite ? { invite: cfg.invite } : {}),
+    ...(cfg?.invite3 ? { invite3: cfg.invite3 } : {}),
     partners: {},
     title: draft.title.trim(), intro: draft.intro.trim(), outro: draft.outro.trim(),
     questions: draft.questions.map(normQ).map((q) => ({
@@ -583,8 +613,9 @@ $("btnSave").onclick = async () => {
     out.partners[p] = { name: draft.partners[p].name.trim(), email: draft.partners[p].email.trim().toLowerCase() };
   }
   const bad = SLOTS.find((p) => out.partners[p].email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(out.partners[p].email));
-  if (bad) return toast(`כתובת המייל של ${bad === "p1" ? "1" : "2"} לא תקינה`);
-  if (out.partners.p1.email && out.partners.p1.email === out.partners.p2.email) return toast("שני בני הזוג עם אותו מייל");
+  if (bad) return toast(`כתובת המייל של ${bad.slice(1)} לא תקינה`);
+  const emails = SLOTS.map((p) => out.partners[p].email).filter(Boolean);
+  if (new Set(emails).size !== emails.length) return toast("אותו מייל מופיע פעמיים");
   if (!out.questions.length) return toast("צריך לפחות שאלה אחת");
   $("btnSave").disabled = true; $("saveMsg").textContent = "שומר…";
   try {
@@ -597,7 +628,7 @@ $("btnSave").onclick = async () => {
 };
 
 $("btnReset").onclick = async () => {
-  if (!confirm("למחוק את כל התשובות של שניכם ואת סימוני \"סיימתי\"?\nאי אפשר לשחזר.")) return;
+  if (!confirm("למחוק את כל התשובות של כולם ואת סימוני \"סיימתי\"?\nאי אפשר לשחזר.")) return;
   try {
     const b = writeBatch(db);
     for (const p of SLOTS) { b.delete(doc(db, "answers", p)); b.delete(doc(db, "status", p)); b.delete(doc(db, "progress", p)); }

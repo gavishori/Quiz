@@ -52,8 +52,8 @@
       </div>
 
       <div class="card">
-        <h2>בני הזוג</h2>
-        <p class="hint">הראשון מופיע תמיד למעלה במסך התוצאות.</p>
+        <h2>המשתתפים</h2>
+        <p class="hint">הראשון מופיע תמיד ראשון במסך התוצאות. משתתף/ת 3 לא חובה: בלי מייל, השאלון נשאר לשניים.</p>
         <div class="partner">
           <label>שם 1 <input id="p1name" maxlength="40"></label>
           <label>מייל Gmail של 1 <input id="p1email" type="email" dir="ltr" maxlength="120"></label>
@@ -61,6 +61,10 @@
         <div class="partner">
           <label>שם 2 <input id="p2name" maxlength="40"></label>
           <label>מייל Gmail של 2 <input id="p2email" type="email" dir="ltr" maxlength="120"></label>
+        </div>
+        <div class="partner">
+          <label>שם 3 <input id="p3name" maxlength="40"></label>
+          <label>מייל Gmail של 3 <input id="p3email" type="email" dir="ltr" maxlength="120"></label>
         </div>
         <div id="inviteBox" class="invite"></div>
       </div>
@@ -81,7 +85,7 @@
 
       <div class="card danger">
         <h2>סבב חדש</h2>
-        <p class="hint">מוחק את כל התשובות ואת סימוני "סיימתי" של שניכם. השאלות ובני הזוג נשארים.</p>
+        <p class="hint">מוחק את כל התשובות ואת סימוני "סיימתי" של כולם. השאלות והמשתתפים נשארים.</p>
         <p id="roundState" class="muted"></p>
         <button id="btnReset" class="bad">מחיקת כל התשובות</button>
       </div>
@@ -89,6 +93,6 @@
   </main>
 
   <div id="toast" class="toast" hidden></div>
-  <script type="module" src="app.js?v=7"></script>
+  <script type="module" src="app.js?v=8"></script>
 </body>
 </html>
